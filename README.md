@@ -263,6 +263,8 @@ Check that the `vars` matcher, if any, covers the URL, that the two
 
 ## Credits and license
 
+Released under the [BSD 2-Clause License](LICENSE).
+
 The page markup, the CSS and the option names come from
 [ngx-fancyindex](https://github.com/aperezdc/ngx-fancyindex) by Adrián Pérez de
 Castro and contributors. Its license is in
