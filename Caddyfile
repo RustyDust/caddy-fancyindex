@@ -1,0 +1,48 @@
+# Example: nginx fancyindex on Caddy.
+# Adjust the root, then run from this directory: caddy run
+
+:8080 {
+	root * /srv/files
+
+	# All options are optional; the values shown are the defaults.
+	# Scope them to a path with a matcher: vars /pub/* { ... }
+	vars {
+		# name, size, date, name_desc, size_desc or date_desc
+		fancyindex_default_sort name
+		fancyindex_case_sensitive on
+		fancyindex_directories_first on
+		# off = "1.5 MiB"
+		fancyindex_exact_size on
+		fancyindex_show_dotfiles off
+		fancyindex_hide_symlinks off
+		fancyindex_hide_parent_dir off
+		# off = GMT
+		fancyindex_localtime off
+		# off only has an effect with a custom header
+		fancyindex_show_path on
+		fancyindex_time_format "%Y-%b-%d %H:%M"
+
+		# fancyindex_css_href /style.css
+
+		# One case-insensitive regex; join several with |. This only hides
+		# entries from listings, the files stay reachable.
+		# fancyindex_ignore "^favicon\.ico$|\.bak$"
+
+		# "uri" is fetched through this server (and evaluated as a template);
+		# "path local" is read verbatim from the site root. As in nginx, the
+		# header must end with an open <h1> unless fancyindex_show_path is off.
+		# fancyindex_header /header.html
+		# fancyindex_footer "/footer.html local"
+	}
+
+	# Always render listings afresh, as fancyindex does. Otherwise Caddy answers
+	# 304 after an option change, and header/footer subrequests can come back empty.
+	@listing path */
+	request_header @listing -If-Modified-Since
+	request_header @listing -If-None-Match
+
+	file_server {
+		# Caddy lists at most 10000 entries per directory; see file_limit.
+		browse ./fancyindex.html
+	}
+}

@@ -1,0 +1,201 @@
+{{- /*
+  fancyindex.html - a Caddy browse template that mirrors ngx-fancyindex.
+
+  Usage:    file_server { browse /path/to/fancyindex.html }
+  Options:  set with Caddy's `vars` directive, using the nginx directive names.
+            See the accompanying Caddyfile. Unset options use fancyindex's defaults.
+
+  Caddy browse templates are text/template: nothing is escaped automatically,
+  so every file name, path and URL below goes through `html`.
+*/ -}}
+
+{{- /* ---- options ---- */ -}}
+{{- $on  := list "on" "true" "yes" "1" -}}
+{{- $off := list "off" "false" "no" "0" -}}
+{{- $defaultSort   := placeholder "http.vars.fancyindex_default_sort" | default "name" -}}
+{{- $timeFormat    := placeholder "http.vars.fancyindex_time_format" | default "%Y-%b-%d %H:%M" -}}
+{{- $cssHref       := placeholder "http.vars.fancyindex_css_href" -}}
+{{- $ignore        := placeholder "http.vars.fancyindex_ignore" -}}
+{{- $header        := placeholder "http.vars.fancyindex_header" -}}
+{{- $footer        := placeholder "http.vars.fancyindex_footer" -}}
+{{- $caseSensitive := not (has (placeholder "http.vars.fancyindex_case_sensitive") $off) -}}
+{{- $dirsFirst     := not (has (placeholder "http.vars.fancyindex_directories_first") $off) -}}
+{{- $exactSize     := not (has (placeholder "http.vars.fancyindex_exact_size") $off) -}}
+{{- $showPath      := not (has (placeholder "http.vars.fancyindex_show_path") $off) -}}
+{{- $showDotfiles  := has (placeholder "http.vars.fancyindex_show_dotfiles") $on -}}
+{{- $hideSymlinks  := has (placeholder "http.vars.fancyindex_hide_symlinks") $on -}}
+{{- $hideParent    := has (placeholder "http.vars.fancyindex_hide_parent_dir") $on -}}
+{{- $localtime     := has (placeholder "http.vars.fancyindex_localtime") $on -}}
+
+{{- /* The URL the client asked for, also when inside handle_path / uri strip_prefix. */ -}}
+{{- $url  := (.OriginalReq).URL -}}
+{{- $path := $url.Path -}}
+
+{{- /* ---- sort order: ?C=N|S|M[&O=A|D], else the configured default ---- */ -}}
+{{- $defaults := dict "name" "N:A" "name_desc" "N:D" "size" "S:A" "size_desc" "S:D" "date" "M:A" "date_desc" "M:D" -}}
+{{- $default  := get $defaults $defaultSort | default "N:A" -}}
+{{- $sort     := $default -}}
+{{- if regexMatch "^C=[!-~](&O=[!-~])?$" $url.RawQuery -}}
+  {{- $c := substr 2 3 $url.RawQuery -}}
+  {{- if not (has $c (list "S" "M")) -}}{{- $c = "N" -}}{{- end -}}
+  {{- $sort = printf "%s:%s" $c (hasSuffix "&O=D" $url.RawQuery | ternary "D" "A") -}}
+{{- end -}}
+{{- $column := substr 0 1 $sort -}}
+{{- $desc   := hasSuffix "D" $sort -}}
+{{- /* Directory links carry a non-default sort order along. */ -}}
+{{- $sortArgs := "" -}}
+{{- if ne $sort $default -}}
+  {{- $sortArgs = printf "?C=%s&amp;O=%s" $column ($desc | ternary "D" "A") -}}
+{{- end -}}
+
+{{- /* ---- filter, and index entries by sort key ----
+       Numeric keys are offset and zero-padded so that they sort as strings;
+       the name, after a NUL, breaks ties and keeps keys unique. */ -}}
+{{- $dirs  := dict -}}
+{{- $files := dict -}}
+{{- range .Items -}}
+  {{- $name := trimSuffix "/" .Name -}}
+  {{- $hidden := or (and (not $showDotfiles) (hasPrefix "." $name)) (and $hideSymlinks .IsSymlink) -}}
+  {{- if and (not $hidden) $ignore -}}
+    {{- $hidden = mustRegexMatch (printf "(?i)(?:%s)" $ignore) $name -}}
+  {{- end -}}
+  {{- if not $hidden -}}
+    {{- $key := "" -}}
+    {{- if eq $column "N" -}}
+      {{- $key = printf "%s\x00%s" ($caseSensitive | ternary $name (lower $name)) $name -}}
+    {{- else -}}
+      {{- $n := .Size -}}
+      {{- if eq $column "M" -}}{{- $n = .ModTime.Unix -}}{{- end -}}
+      {{- if $desc -}}{{- $n = sub 0 $n -}}{{- end -}}
+      {{- $key = printf "%019d\x00%s" (add 4000000000000000000 $n) $name -}}
+    {{- end -}}
+    {{- $_ := set (and $dirsFirst .IsDir | ternary $dirs $files) $key . -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* ---- strftime ---- */ -}}
+{{- $layouts := dict
+      "%a" "Mon" "%A" "Monday" "%b" "Jan" "%B" "January" "%d" "02" "%e" "_2"
+      "%F" "2006-01-02" "%H" "15" "%I" "03" "%m" "01" "%M" "04" "%p" "PM" "%P" "pm"
+      "%r" "03:04:05 PM" "%R" "15:04" "%S" "05" "%T" "15:04:05" "%y" "06" "%Y" "2006" -}}
+{{- $timeParts := regexFindAll "(?s)%.|[^%]+|%" $timeFormat -1 -}}
+
+{{- define "fancyindex_include" -}}
+  {{- /* "uri [subrequest]" is fetched through the server, "path local" is read from the site root. */ -}}
+  {{- if hasSuffix " local" .spec -}}
+    {{- readFile (trimSuffix " local" .spec | trim) -}}
+  {{- else -}}
+    {{- $uri := trimSuffix " subrequest" .spec | trim -}}
+    {{- if not (hasPrefix "/" $uri) -}}{{- $uri = printf "%s%s" .base $uri -}}{{- end -}}
+    {{- httpInclude $uri -}}
+  {{- end -}}
+{{- end -}}
+
+{{- if $header -}}
+{{ template "fancyindex_include" dict "spec" $header "base" $url.EscapedPath }}
+{{- else -}}
+<!DOCTYPE html>
+<html>
+<head>
+<meta http-equiv="content-type" content="text/html; charset=utf-8">
+<meta name="viewport" content="width=device-width">
+<style type="text/css">
+body,html {
+	background:#fff;
+	font-family:"Bitstream Vera Sans","Lucida Grande",
+		"Lucida Sans Unicode",Lucidux,Verdana,Lucida,sans-serif;
+}
+table {
+	table-layout: fixed;
+}
+tr:nth-child(even) {
+	background:#f4f4f4;
+}
+th,td {
+	padding:0.1em 0.5em;
+}
+th {
+	text-align:left;
+	font-weight:bold;
+	background:#eee;
+	border-bottom:1px solid #aaa;
+}
+#list {
+	border:1px solid #aaa;
+	width:100%;
+}
+a {
+	color:#a33;
+}
+a:hover {
+	color:#e33;
+}
+.link {
+	white-space: nowrap;
+	text-overflow: '>';
+	overflow: hidden;
+}
+</style>
+{{- if $cssHref }}
+<link rel="stylesheet" href="{{ html $cssHref }}">
+{{- end }}
+<title>Index of {{ html $path }}</title>
+</head>
+<body>
+<h1>Index of {{ end -}}
+{{- if or $showPath (not $header) }}{{ html $path }}</h1>{{ end }}
+<table id="list">
+<thead>
+<tr>
+<th colspan="2"><a href="?C=N&amp;O=A">File Name</a>&nbsp;<a href="?C=N&amp;O=D">&nbsp;&darr;&nbsp;</a></th>
+<th><a href="?C=S&amp;O=A">File Size</a>&nbsp;<a href="?C=S&amp;O=D">&nbsp;&darr;&nbsp;</a></th>
+<th><a href="?C=M&amp;O=A">Date</a>&nbsp;<a href="?C=M&amp;O=D">&nbsp;&darr;&nbsp;</a></th>
+</tr>
+</thead>
+<tbody>
+{{- if and (ne $path "/") (not $hideParent) }}
+<tr><td colspan="2" class="link"><a href="../{{ $sortArgs }}">Parent directory/</a></td><td class="size">-</td><td class="date">-</td></tr>
+{{- end }}
+{{- range $group := list $dirs $files }}
+{{- $keys := keys $group | sortAlpha }}
+{{- if and $desc (eq $column "N") }}{{ $keys = reverse $keys }}{{ end }}
+{{- range $key := $keys }}
+{{- $item := get $group $key }}
+{{- $name := trimSuffix "/" $item.Name | html }}
+<tr><td colspan="2" class="link"><a href="{{ html $item.URL }}{{ if $item.IsDir }}{{ $sortArgs }}{{ end }}" title="{{ $name }}">{{ $name }}{{ if $item.IsDir }}/{{ end }}</a></td><td class="size">
+{{- if $item.IsDir -}}
+  -
+{{- else if or $exactSize (lt $item.Size 1024) -}}
+  {{ $item.Size }}{{ if not $exactSize }} B{{ end }}
+{{- else -}}
+  {{- $size := float64 $item.Size -}}
+  {{- $unit := "" -}}
+  {{- range list "KiB" "MiB" "GiB" "TiB" "PiB" "EiB" -}}
+    {{- if ge $size 1024.0 -}}{{- $size = divf $size 1024 -}}{{- $unit = . -}}{{- else -}}{{- break -}}{{- end -}}
+  {{- end -}}
+  {{ printf "%.1f %s" $size $unit }}
+{{- end -}}
+</td><td class="date">
+{{- $time := $item.ModTime -}}
+{{- if $localtime -}}{{- $time = $time.Local -}}{{- end -}}
+{{- range $part := $timeParts -}}
+  {{- if hasKey $layouts $part -}}{{ $time.Format (get $layouts $part) }}
+  {{- else if eq $part "%k" -}}{{ printf "%2d" $time.Hour }}
+  {{- else if eq $part "%l" -}}{{ $time.Format "3" | printf "%2s" }}
+  {{- else if eq $part "%w" -}}{{ printf "%d" $time.Weekday }}
+  {{- else if eq $part "%u" -}}{{ printf "%d" $time.Weekday | replace "0" "7" }}
+  {{- else if eq $part "%%" -}}%
+  {{- else -}}{{ html $part }}
+  {{- end -}}
+{{- end -}}
+</td></tr>
+{{- end }}
+{{- end }}
+</tbody>
+</table>
+{{ if $footer -}}
+{{ template "fancyindex_include" dict "spec" $footer "base" $url.EscapedPath }}
+{{- else -}}
+</body>
+</html>
+{{ end -}}
