@@ -18,6 +18,7 @@ It is a single template file: no Caddy plugin, no custom build, no JavaScript.
 - [Custom header and footer](#custom-header-and-footer)
 - [Time format](#time-format)
 - [Differences from Nginx](#differences-from-nginx)
+- [Security](#security)
 - [Troubleshooting](#troubleshooting)
 - [Credits and license](#credits-and-license)
 
@@ -85,16 +86,7 @@ All options are optional. Set them with `vars`; on/off options also accept
 
 There is no equivalent of `fancyindex on`: Caddy's `browse` enables listings.
 
-Options that filter entries only affect the listing. The files can still be
-downloaded by anyone who knows their URL. To block them as well, use the `hide`
-option of `file_server`:
-
-```caddyfile
-file_server {
-	browse /etc/caddy/fancyindex.html
-	hide conf db incoming
-}
-```
+Options that filter entries do not protect the files. See [Security](#security).
 
 ## Examples
 
@@ -174,7 +166,8 @@ vars {
   is relative to the directory being listed.
 - **`local`** reads the file as is. The path is relative to the site root.
 
-Both are inserted without escaping, so only use content you trust.
+Only use content you trust: both are inserted without escaping, and `subrequest`
+content can run template code. See [Security](#security).
 
 A custom header replaces everything up to the path in the heading, so it must
 end with an open `<h1>`:
@@ -228,6 +221,61 @@ English:
 - **Other formats:** Caddy itself answers requests that accept
   `application/json` or `text/plain` without using the template. The filter
   options do not apply there; `hide` does.
+
+## Security
+
+File names, links and paths are HTML-escaped, and sort parameters are never
+copied into the page. Keep the following in mind when you configure the rest.
+
+### Filter options are not access control
+
+`fancyindex_ignore`, `fancyindex_show_dotfiles` and `fancyindex_hide_symlinks`
+only change the HTML page. The files can still be downloaded, and Caddy's JSON
+output still lists them:
+
+```sh
+curl -H 'Accept: application/json' https://files.example.com/
+```
+
+Use `hide` to keep files private. It removes them from every listing and blocks
+downloads:
+
+```caddyfile
+file_server {
+	browse /etc/caddy/fancyindex.html
+	hide /srv/files/conf /srv/files/db
+}
+```
+
+A name without a slash, such as `hide db`, matches at any depth. Use full paths
+to hide only specific directories.
+
+### Headers and footers can run template code
+
+In the default `subrequest` mode, Caddy evaluates the response as a template.
+Template code can read files below the site root and the environment variables of
+the Caddy process, including any secrets in them.
+
+- Never use a file that untrusted users can write to, or a URL that echoes user
+  input.
+- Avoid URIs without a leading `/`. They load the file from whichever directory
+  is being listed, which may be an upload directory.
+- Prefer `local` for static content. It does not run template code, but the HTML
+  is still inserted unescaped.
+
+Do not use request placeholders such as `{query.name}` in any option.
+
+### Symbolic links
+
+- `file_server` follows symbolic links, even out of the root. Anyone who can
+  create links there can publish any file that Caddy can read.
+- The template does not use Caddy's `reveal_symlinks`. Leave it off, because it
+  adds link targets, and so possibly internal paths, to the JSON output.
+
+### Server load
+
+Every listing is rendered from scratch. If you serve very large directories to
+the public, consider a lower `file_limit` or rate limiting.
 
 ## Troubleshooting
 
